@@ -1,75 +1,21 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
-
-const CRITERES = {
-  'Savoirs': [
-    "Je connais la législation de sécurité",
-    "Je connais les règles d'encadrement",
-    "Je connais les étapes du développement de l'enfant",
-    "Je connais le rythme de l'enfant",
-    "Je connais des chants et des jeux",
-    "Je sais ce qu'est un objectif pédagogique et son utilité",
-    "Je connais les différents projets",
-    "Je connais le Projet Pédagogique lié au Projet Éducatif et y adhère",
-  ],
-  'Savoir-être': [
-    "Je développe mes capacités d'écoute",
-    "Je suis présent, actif et dynamique",
-    "Je suis à l'écoute des enfants",
-    "Je suis organisé et je sais gérer mon rythme",
-    "Je sais me remettre en cause (recul et auto-analyse)",
-    "Je demande conseil et accepte les critiques",
-    "Je suis en adéquation entre mes paroles et mes actes",
-    "Je respecte la personnalité de chacun",
-    "Je respecte les horaires et les règles de vie",
-    "Je maîtrise mon vocabulaire et l'adapte au public",
-    "Je me positionne en tant qu'éducateur",
-    "Je suis capable de faire, faire faire et laisser faire",
-    "Je prends des initiatives",
-    "Je m'exprime de façon claire et je prends la parole en groupe",
-    "Je sais évaluer une activité et une session",
-    "Je permets à l'enfant de prendre la parole et je la prends en compte",
-    "Je suis source de proposition et de créativité",
-    "Je m'investis dans la vie en collectivité",
-    "Je sais travailler en équipe",
-  ],
-  'Savoir-faire': [
-    "Je propose, prépare et organise des activités de plein-air",
-    "Je propose, prépare et organise des activités manuelles",
-    "Je propose, prépare et organise des activités d'expression (veillées)",
-    "Je sais mener des activités de plein air",
-    "Je sais mener des activités d'expression",
-    "Je sais mener des activités manuelles",
-    "Je sais analyser et évaluer mes activités",
-    "Je sais repérer et prendre en compte l'état physique et psychologique de l'enfant",
-  ],
-}
-
-const MOMENTS = [
-  { id: 'avant', label: 'Avant la session', color: '#118AB2', bg: '#E8F4FF' },
-  { id: 'pendant', label: 'Pendant la session', color: '#FF9F43', bg: '#FFF3E0' },
-  { id: 'apres', label: 'Après la session', color: '#06D6A0', bg: '#E0FBF1' },
-]
-
-const SCORES = [
-  { value: 1, label: 'Pas du tout', color: '#e74c3c' },
-  { value: 2, label: 'Peu', color: '#FF9F43' },
-  { value: 3, label: 'Plutôt oui', color: '#118AB2' },
-  { value: 4, label: 'Totalement', color: '#06D6A0' },
-]
-
-const SECTION_COLORS = {
-  'Savoirs': { color: '#9B5DE5', bg: '#f0edf8' },
-  'Savoir-être': { color: '#FF6B35', bg: '#FFF3EC' },
-  'Savoir-faire': { color: '#06D6A0', bg: '#E0FBF1' },
-}
+import EvalRadar from '../components/EvalRadar'
+import {
+  FONCTIONS,
+  MOMENTS,
+  SCORES,
+  ALL_CRITERES,
+  moyennesRadar,
+  moyenneFonction,
+  totalRemplis,
+  priorites,
+} from '../lib/evaluationBafa'
 
 export default function EvaluationBafa() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
   const isEdit = !!id && id !== 'nouvelle'
 
   const [step, setStep] = useState(0)
@@ -83,7 +29,7 @@ export default function EvaluationBafa() {
   const [objectifsEval, setObjectifsEval] = useState('')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [activeSection, setActiveSection] = useState('Savoirs')
+  const [activeFn, setActiveFn] = useState(FONCTIONS[0].id)
 
   useEffect(() => { if (isEdit) fetchEval() }, [id])
 
@@ -94,19 +40,20 @@ export default function EvaluationBafa() {
       setNom(data.stagiaire_nom)
       setPrenom(data.stagiaire_prenom)
       setMoment(data.moment)
-      setScores(data.scores || {})
+      const sc = normalizeScores(data.scores || {})
+      setScores(sc)
       setPin(data.pin || '')
       setObjectifsDebut(data.objectifs_debut || '')
       setPointsATravailler(data.points_a_travailler || '')
       setObjectifsEval(data.objectifs_evaluation || '')
+      if (totalRemplis(sc) > 0) setStep(2)
     }
     setLoading(false)
   }
 
-  function setScore(critere, val) { setScores(s => ({ ...s, [critere]: val })) }
-  function getScore(critere) { return scores[critere] || 0 }
-  function totalFilled() { return Object.values(CRITERES).flat().filter(c => scores[c] > 0).length }
-  function totalCriteres() { return Object.values(CRITERES).flat().length }
+  function setScore(critereId, val) {
+    setScores((s) => ({ ...s, [critereId]: val }))
+  }
 
   async function save() {
     if (!nom || !prenom) return
@@ -115,7 +62,8 @@ export default function EvaluationBafa() {
       stagiaire_nom: nom.trim().toUpperCase(),
       stagiaire_prenom: prenom.trim(),
       pin: pin.trim(),
-      moment, scores,
+      moment,
+      scores,
       objectifs_debut: objectifsDebut,
       points_a_travailler: pointsATravailler,
       objectifs_evaluation: objectifsEval,
@@ -130,25 +78,56 @@ export default function EvaluationBafa() {
     navigate('/evaluations-bafa')
   }
 
+  const fn = FONCTIONS.find((f) => f.id === activeFn) || FONCTIONS[0]
+  const filled = totalRemplis(scores)
+  const total = ALL_CRITERES.length
+  const radarAxes = moyennesRadar(scores)
+  const tops = priorites(scores, 3)
+
   if (loading) return <div className="spinner" style={{ marginTop: 80 }} />
 
   return (
     <div className="page-enter" style={{ paddingBottom: 100 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '20px 16px 0' }}>
-        <button onClick={() => step > 0 ? setStep(step - 1) : navigate('/evaluations-bafa')} style={{ width: 40, height: 40, borderRadius: 12, background: 'white', border: '1.5px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem', flexShrink: 0 }}>←</button>
+        <button
+          onClick={() => (step > 0 ? setStep(step - 1) : navigate('/evaluations-bafa'))}
+          style={backBtn}
+        >
+          ←
+        </button>
         <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: '1.3rem' }}>⭐ Évaluation BAFA</h1>
-          {nom && <p style={{ color: 'var(--text2)', fontSize: '0.82rem' }}>{prenom} {nom} · {MOMENTS.find(m => m.id === moment)?.label}</p>}
+          <h1 style={{ fontSize: '1.3rem' }}>⭐ Auto-évaluation</h1>
+          {nom && (
+            <p style={{ color: 'var(--text2)', fontSize: '0.82rem' }}>
+              {prenom} {nom} · {MOMENTS.find((m) => m.id === moment)?.label}
+            </p>
+          )}
         </div>
-        {step === 1 && <div style={{ fontSize: '0.75rem', color: 'var(--text2)', fontWeight: 700 }}>{totalFilled()}/{totalCriteres()}</div>}
+        {step === 1 && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--text2)', fontWeight: 700 }}>
+            {filled}/{total}
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'flex', gap: 6, padding: '12px 16px', alignItems: 'center' }}>
-        {['Infos', 'Critères', 'Objectifs'].map((s, i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: i < 2 ? 1 : 'none' }}>
-            <div style={{ width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: step >= i ? 'var(--orange)' : 'var(--border)', color: step >= i ? 'white' : 'var(--text2)', fontWeight: 700, fontSize: '0.78rem', flexShrink: 0 }}>{i + 1}</div>
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: step >= i ? 'var(--orange)' : 'var(--text2)' }}>{s}</span>
-            {i < 2 && <div style={{ flex: 1, height: 2, background: step > i ? 'var(--orange)' : 'var(--border)', borderRadius: 2 }} />}
+        {['Infos', 'Fonctions', 'Radar'].map((s, i) => (
+          <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: i < 2 ? 1 : 'none' }}>
+            <div style={{
+              width: 28, height: 28, borderRadius: '50%',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: step >= i ? 'var(--orange)' : 'var(--border)',
+              color: step >= i ? 'white' : 'var(--text2)',
+              fontWeight: 700, fontSize: '0.78rem', flexShrink: 0,
+            }}>
+              {i + 1}
+            </div>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: step >= i ? 'var(--orange)' : 'var(--text2)' }}>
+              {s}
+            </span>
+            {i < 2 && (
+              <div style={{ flex: 1, height: 2, background: step > i ? 'var(--orange)' : 'var(--border)', borderRadius: 2 }} />
+            )}
           </div>
         ))}
       </div>
@@ -159,130 +138,315 @@ export default function EvaluationBafa() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
               <div>
                 <label style={lStyle}>Prénom *</label>
-                <input value={prenom} onChange={e => setPrenom(e.target.value)} placeholder="Emma" style={iStyle} />
+                <input value={prenom} onChange={(e) => setPrenom(e.target.value)} placeholder="Emma" style={iStyle} />
               </div>
               <div>
                 <label style={lStyle}>Nom *</label>
-                <input value={nom} onChange={e => setNom(e.target.value)} placeholder="DUPONT" style={iStyle} />
+                <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="DUPONT" style={iStyle} />
               </div>
             </div>
             <div style={{ marginBottom: 16 }}>
               <label style={lStyle}>Code PIN *</label>
-              <input value={pin} onChange={e => setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="4 chiffres ex: 1234" maxLength={4} inputMode="numeric" style={{ ...iStyle, letterSpacing: '0.3em', textAlign: 'center', fontSize: '1.2rem' }} />
-              <p style={{ fontSize: '0.75rem', color: 'var(--text2)', marginTop: 4 }}>Ce code te permettra de retrouver ton évaluation plus tard</p>
+              <input
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="4 chiffres ex: 1234"
+                maxLength={4}
+                inputMode="numeric"
+                style={{ ...iStyle, letterSpacing: '0.3em', textAlign: 'center', fontSize: '1.2rem' }}
+              />
+              <p style={{ fontSize: '0.75rem', color: 'var(--text2)', marginTop: 4 }}>
+                Ce code te permettra de retrouver ton évaluation plus tard
+              </p>
             </div>
-            <label style={lStyle}>Moment de l'évaluation</label>
+            <label style={lStyle}>Moment de l&apos;évaluation</label>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 24 }}>
-              {MOMENTS.map(m => (
-                <button key={m.id} onClick={() => setMoment(m.id)} style={{ padding: '14px 16px', borderRadius: 14, border: `2px solid ${moment === m.id ? m.color : 'var(--border)'}`, background: moment === m.id ? m.bg : 'white', textAlign: 'left', fontWeight: 700, fontSize: '0.95rem', color: moment === m.id ? m.color : 'var(--text)', display: 'flex', alignItems: 'center', gap: 10 }}>
+              {MOMENTS.map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setMoment(m.id)}
+                  style={{
+                    padding: '14px 16px', borderRadius: 14,
+                    border: `2px solid ${moment === m.id ? m.color : 'var(--border)'}`,
+                    background: moment === m.id ? m.bg : 'white',
+                    textAlign: 'left', fontWeight: 700, fontSize: '0.95rem',
+                    color: moment === m.id ? m.color : 'var(--text)',
+                    display: 'flex', alignItems: 'center', gap: 10,
+                  }}
+                >
                   <div style={{ width: 12, height: 12, borderRadius: '50%', background: m.color, flexShrink: 0 }} />
                   {m.label}
                 </button>
               ))}
             </div>
-            <button className="btn btn-primary" style={{ width: '100%', padding: '15px', opacity: (!nom || !prenom) ? 0.6 : 1 }} onClick={() => setStep(1)} disabled={!nom || !prenom || pin.length < 4}>Suivant →</button>
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '15px', opacity: !nom || !prenom || pin.length < 4 ? 0.6 : 1 }}
+              onClick={() => setStep(1)}
+              disabled={!nom || !prenom || pin.length < 4}
+            >
+              Suivant →
+            </button>
           </div>
         )}
 
         {step === 1 && (
           <div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 16, overflowX: 'auto', paddingBottom: 4 }}>
-              {Object.keys(CRITERES).map(s => {
-                const sc = SECTION_COLORS[s]
-                const filled = CRITERES[s].filter(c => scores[c] > 0).length
+            <p style={{ fontSize: '0.85rem', color: 'var(--text2)', marginBottom: 12, lineHeight: 1.45 }}>
+              Note-toi sur les <b>6 missions</b> de l’animateur. Des phrases simples : 1 = pas du tout, 4 = oui clairement.
+            </p>
+
+            <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto', paddingBottom: 4 }}>
+              {FONCTIONS.map((f) => {
+                const nFilled = f.criteres.filter((c) => scores[c.id] > 0).length
+                const active = activeFn === f.id
                 return (
-                  <button key={s} onClick={() => setActiveSection(s)} style={{ flexShrink: 0, padding: '7px 14px', borderRadius: 20, border: `2px solid ${activeSection === s ? sc.color : 'var(--border)'}`, background: activeSection === s ? sc.bg : 'white', color: activeSection === s ? sc.color : 'var(--text)', fontWeight: 700, fontSize: '0.78rem' }}>
-                    {s} ({filled}/{CRITERES[s].length})
+                  <button
+                    key={f.id}
+                    onClick={() => setActiveFn(f.id)}
+                    style={{
+                      flexShrink: 0,
+                      padding: '8px 12px',
+                      borderRadius: 14,
+                      border: `2px solid ${active ? f.color : 'var(--border)'}`,
+                      background: active ? f.bg : 'white',
+                      color: active ? f.color : 'var(--text)',
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      maxWidth: 140,
+                      textAlign: 'left',
+                      lineHeight: 1.25,
+                    }}
+                  >
+                    {f.titre}
+                    <div style={{ opacity: 0.75, fontWeight: 600, marginTop: 2 }}>
+                      {nFilled}/{f.criteres.length}
+                    </div>
                   </button>
                 )
               })}
             </div>
+
+            <div style={{
+              background: fn.bg,
+              border: `2px solid ${fn.color}`,
+              borderRadius: 14,
+              padding: '12px 14px',
+              marginBottom: 14,
+            }}>
+              <div style={{ fontWeight: 800, color: fn.color, fontSize: '0.95rem', marginBottom: 4 }}>{fn.titre}</div>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text)', lineHeight: 1.4, margin: 0 }}>{fn.phrase}</p>
+            </div>
+
             <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-              {SCORES.map(s => (
+              {SCORES.map((s) => (
                 <div key={s.value} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <div style={{ width: 16, height: 16, borderRadius: 4, background: s.color }} />
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text2)', fontWeight: 600 }}>{s.value} — {s.label}</span>
+                  <span style={{ fontSize: '0.68rem', color: 'var(--text2)', fontWeight: 600 }}>
+                    {s.value} — {s.label}
+                  </span>
                 </div>
               ))}
             </div>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
-              {CRITERES[activeSection].map((critere, i) => {
-                const score = getScore(critere)
-                const sc = SECTION_COLORS[activeSection]
+              {fn.criteres.map((critere) => {
+                const score = scores[critere.id] || 0
                 return (
-                  <div key={i} style={{ background: score > 0 ? sc.bg : 'white', border: `1.5px solid ${score > 0 ? sc.color : 'var(--border)'}`, borderRadius: 12, padding: '12px 14px' }}>
-                    <p style={{ fontSize: '0.85rem', lineHeight: 1.4, marginBottom: 10, fontWeight: score > 0 ? 700 : 400 }}>{critere}</p>
+                  <div
+                    key={critere.id}
+                    style={{
+                      background: score > 0 ? fn.bg : 'white',
+                      border: `1.5px solid ${score > 0 ? fn.color : 'var(--border)'}`,
+                      borderRadius: 12,
+                      padding: '12px 14px',
+                    }}
+                  >
+                    <p style={{
+                      fontSize: '0.85rem',
+                      lineHeight: 1.4,
+                      marginBottom: 10,
+                      fontWeight: score > 0 ? 700 : 400,
+                      margin: '0 0 10px',
+                    }}>
+                      {critere.label}
+                    </p>
                     <div style={{ display: 'flex', gap: 8 }}>
-                      {SCORES.map(s => (
-                        <button key={s.value} onClick={() => setScore(critere, s.value)} style={{ flex: 1, padding: '8px 4px', borderRadius: 8, border: `2px solid ${score === s.value ? s.color : 'var(--border)'}`, background: score === s.value ? s.color : 'white', color: score === s.value ? 'white' : 'var(--text2)', fontWeight: 700, fontSize: '0.85rem', transition: 'all 0.15s' }}>{s.value}</button>
+                      {SCORES.map((s) => (
+                        <button
+                          key={s.value}
+                          onClick={() => setScore(critere.id, s.value)}
+                          style={{
+                            flex: 1,
+                            padding: '10px 4px',
+                            borderRadius: 8,
+                            border: `2px solid ${score === s.value ? s.color : 'var(--border)'}`,
+                            background: score === s.value ? s.color : 'white',
+                            color: score === s.value ? 'white' : 'var(--text2)',
+                            fontWeight: 700,
+                            fontSize: '0.9rem',
+                          }}
+                          aria-label={`${s.value} — ${s.label}`}
+                        >
+                          {s.value}
+                        </button>
                       ))}
                     </div>
                   </div>
                 )
               })}
             </div>
-            <button className="btn btn-primary" style={{ width: '100%', padding: '15px' }} onClick={() => setStep(2)}>Suivant → Objectifs</button>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              {FONCTIONS.map((f, idx) => {
+                if (f.id !== activeFn) return null
+                const prev = FONCTIONS[idx - 1]
+                const next = FONCTIONS[idx + 1]
+                return (
+                  <div key="nav" style={{ display: 'flex', gap: 8, width: '100%' }}>
+                    {prev ? (
+                      <button className="btn" style={{ flex: 1, padding: '12px', background: 'white', border: '1.5px solid var(--border)' }} onClick={() => setActiveFn(prev.id)}>
+                        ← {prev.court}
+                      </button>
+                    ) : <div style={{ flex: 1 }} />}
+                    {next ? (
+                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px' }} onClick={() => setActiveFn(next.id)}>
+                        {next.court} →
+                      </button>
+                    ) : (
+                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px' }} onClick={() => setStep(2)}>
+                        Voir mon radar →
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {activeFn !== FONCTIONS[FONCTIONS.length - 1].id && (
+              <button
+                onClick={() => setStep(2)}
+                style={{
+                  width: '100%', marginTop: 8, padding: '10px',
+                  background: 'transparent', border: 'none',
+                  color: 'var(--text2)', fontWeight: 700, fontSize: '0.8rem',
+                }}
+              >
+                Passer au radar ({filled}/{total} notés)
+              </button>
+            )}
           </div>
         )}
 
         {step === 2 && (
           <div>
-            <div style={{ background: '#E8F4FF', border: '2px solid #74B9FF', borderRadius: 14, padding: '14px 16px', marginBottom: 16 }}>
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#118AB2', marginBottom: 8 }}>📊 {totalFilled()}/{totalCriteres()} critères évalués</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {Object.entries(CRITERES).map(([section, crites]) => {
-                  const filled = crites.filter(c => scores[c] > 0)
-                  const avg = filled.length > 0 ? (filled.reduce((a, c) => a + scores[c], 0) / filled.length).toFixed(1) : '-'
-                  const sc = SECTION_COLORS[section]
-                  return (
-                    <div key={section} style={{ background: sc.bg, borderRadius: 10, padding: '8px 12px', flex: 1 }}>
-                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: sc.color }}>{section}</div>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 700, color: sc.color, fontFamily: 'Fredoka' }}>{avg}/4</div>
-                    </div>
-                  )
-                })}
+            <div style={{
+              background: 'white',
+              border: '2px solid var(--border)',
+              borderRadius: 16,
+              padding: '16px 12px 12px',
+              marginBottom: 16,
+            }}>
+              <div style={{ textAlign: 'center', fontWeight: 800, fontSize: '1rem', marginBottom: 4 }}>
+                Ton profil d’animateur
               </div>
+              <p style={{ textAlign: 'center', fontSize: '0.78rem', color: 'var(--text2)', marginBottom: 8 }}>
+                {filled}/{total} critères · plus le polygone est grand, plus tu te sens à l’aise
+              </p>
+              <EvalRadar axes={radarAxes} size={300} />
             </div>
 
-            {/* Priorités automatiques */}
-            {(() => {
-              const all = Object.values(CRITERES).flat()
-              const scored = all.filter(c => scores[c] > 0).sort((a, b) => scores[a] - scores[b])
-              const top3 = scored.slice(0, 3)
-              if (top3.length === 0) return null
-              return (
-                <div style={{ background: '#FFE8E8', border: '2px solid #FF6B6B', borderRadius: 14, padding: '14px 16px', marginBottom: 16 }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#CC3333', marginBottom: 10 }}>🎯 3 points prioritaires identifiés</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {top3.map((critere, i) => (
-                      <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, background: 'white', borderRadius: 10, padding: '10px 12px' }}>
-                        <div style={{ width: 24, height: 24, borderRadius: '50%', background: '#CC3333', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.75rem', flexShrink: 0 }}>{i + 1}</div>
-                        <div style={{ flex: 1 }}>
-                          <p style={{ fontSize: '0.82rem', lineHeight: 1.4, color: 'var(--text)', marginBottom: 2 }}>{critere}</p>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {[1,2,3,4].map(v => (
-                              <div key={v} style={{ width: 20, height: 6, borderRadius: 3, background: v <= scores[critere] ? '#CC3333' : 'var(--border)' }} />
-                            ))}
-                            <span style={{ fontSize: '0.7rem', color: '#CC3333', fontWeight: 700 }}>{scores[critere]}/4</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
+              {FONCTIONS.map((f) => {
+                const avg = moyenneFonction(f, scores)
+                return (
+                  <button
+                    key={f.id}
+                    onClick={() => { setActiveFn(f.id); setStep(1) }}
+                    style={{
+                      textAlign: 'left',
+                      background: f.bg,
+                      border: `1.5px solid ${f.color}`,
+                      borderRadius: 12,
+                      padding: '10px 12px',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: f.color }}>{f.titre}</div>
+                    <div style={{ fontSize: '1.25rem', fontWeight: 800, color: f.color, fontFamily: 'Fredoka, sans-serif' }}>
+                      {avg == null ? '—' : `${avg.toFixed(1)}`}<span style={{ fontSize: '0.75rem' }}>/4</span>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            {tops.length > 0 && (
+              <div style={{
+                background: '#FFE8E8',
+                border: '2px solid #FF6B6B',
+                borderRadius: 14,
+                padding: '14px 16px',
+                marginBottom: 16,
+              }}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#CC3333', marginBottom: 10 }}>
+                  🎯 À travailler en priorité
                 </div>
-              )
-            })()}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {tops.map((c, i) => (
+                    <div key={c.id} style={{ display: 'flex', gap: 10, background: 'white', borderRadius: 10, padding: '10px 12px' }}>
+                      <div style={{
+                        width: 24, height: 24, borderRadius: '50%', background: '#CC3333', color: 'white',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontWeight: 700, fontSize: '0.75rem', flexShrink: 0,
+                      }}>
+                        {i + 1}
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: c.fonction?.color, marginBottom: 2 }}>
+                          {c.fonction?.titre}
+                        </div>
+                        <p style={{ fontSize: '0.82rem', lineHeight: 1.35, margin: '0 0 4px' }}>{c.label}</p>
+                        <span style={{ fontSize: '0.7rem', color: '#CC3333', fontWeight: 700 }}>{c.score}/4</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <label style={lStyle}>Points supplémentaires à travailler</label>
-            <textarea value={pointsATravailler} onChange={e => setPointsATravailler(e.target.value)}
-              placeholder="Ajoute ici d'autres points à travailler identifiés..."
-              rows={3} style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }} />
+            <textarea
+              value={pointsATravailler}
+              onChange={(e) => setPointsATravailler(e.target.value)}
+              placeholder="Ajoute ici d’autres points à travailler…"
+              rows={3}
+              style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
+            />
 
             <label style={lStyle}>Objectifs fixés en début de stage</label>
-            <textarea value={objectifsDebut} onChange={e => setObjectifsDebut(e.target.value)} placeholder="Quels sont les objectifs personnels fixés au départ ?" rows={4} style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }} />
+            <textarea
+              value={objectifsDebut}
+              onChange={(e) => setObjectifsDebut(e.target.value)}
+              placeholder="Quels objectifs tu t’étais fixés au départ ?"
+              rows={3}
+              style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
+            />
+
             <label style={lStyle}>Évaluation des objectifs</label>
-            <textarea value={objectifsEval} onChange={e => setObjectifsEval(e.target.value)} placeholder="Comment s'est passée la progression vers ces objectifs ?" rows={4} style={{ ...iStyle, resize: 'vertical', marginBottom: 20 }} />
-            <button className="btn btn-primary" style={{ width: '100%', padding: '15px', opacity: saving ? 0.6 : 1 }} onClick={save} disabled={saving}>
-              {saving ? '⏳ Enregistrement…' : '💾 Soumettre l\'évaluation'}
+            <textarea
+              value={objectifsEval}
+              onChange={(e) => setObjectifsEval(e.target.value)}
+              placeholder="Où en es-tu par rapport à ces objectifs ?"
+              rows={3}
+              style={{ ...iStyle, resize: 'vertical', marginBottom: 20 }}
+            />
+
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '15px', opacity: saving ? 0.6 : 1 }}
+              onClick={save}
+              disabled={saving}
+            >
+              {saving ? '⏳ Enregistrement…' : '💾 Soumettre l’évaluation'}
             </button>
           </div>
         )}
@@ -291,5 +455,27 @@ export default function EvaluationBafa() {
   )
 }
 
+/** Accepte l’ancien format (clés = texte) ou le nouveau (clés = id). */
+function normalizeScores(raw) {
+  if (!raw || typeof raw !== 'object') return {}
+  const byLabel = new Map(ALL_CRITERES.map((c) => [c.label, c.id]))
+  const out = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!v) continue
+    if (ALL_CRITERES.some((c) => c.id === k)) out[k] = v
+    else if (byLabel.has(k)) out[byLabel.get(k)] = v
+  }
+  return out
+}
+
+const backBtn = {
+  width: 40, height: 40, borderRadius: 12, background: 'white',
+  border: '1.5px solid var(--border)', display: 'flex',
+  alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem', flexShrink: 0,
+}
 const lStyle = { display: 'block', marginBottom: 6, fontWeight: 700, fontSize: '0.85rem' }
-const iStyle = { width: '100%', padding: '12px 14px', borderRadius: 10, border: '2px solid var(--border)', fontSize: '0.9rem', background: 'var(--bg)', color: 'var(--text)' }
+const iStyle = {
+  width: '100%', padding: '12px 14px', borderRadius: 10,
+  border: '2px solid var(--border)', fontSize: '0.9rem',
+  background: 'var(--bg)', color: 'var(--text)',
+}

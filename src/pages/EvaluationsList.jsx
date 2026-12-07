@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
+import EvalRadar from '../components/EvalRadar'
+import { moyennesRadar, moyenneGlobale } from '../lib/evaluationBafa'
 
 const MOMENTS = {
   avant: { label: 'Avant', color: '#118AB2', bg: '#E8F4FF' },
@@ -63,10 +65,11 @@ export default function EvaluationsList() {
   }, {})
 
   function avgScore(scores) {
-    const vals = Object.values(scores || {}).filter(v => v > 0)
-    if (!vals.length) return null
-    return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)
+    const m = moyenneGlobale(scores || {})
+    return m == null ? null : m.toFixed(1)
   }
+
+  const [radarOpen, setRadarOpen] = useState(null)
 
   return (
     <div className="page-enter" style={{ padding: '20px 16px' }}>
@@ -127,17 +130,32 @@ export default function EvaluationsList() {
                 const ev = myEvals.find(e => e.moment === m)
                 const mom = MOMENTS[m]
                 return (
-                  <div key={m} style={{ background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, borderRadius: 14, padding: '14px 16px', cursor: ev ? 'pointer' : 'default' }}
-                    onClick={() => ev && navigate(`/evaluations-bafa/${ev.id}`)}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
-                      <span style={{ fontWeight: 700, fontSize: '0.9rem', color: ev ? mom.color : 'var(--text2)', flex: 1 }}>{mom.label}</span>
-                      {ev ? (
-                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>Voir →</span>
-                      ) : (
-                        <button onClick={e => { e.stopPropagation(); navigate('/evaluations-bafa/nouvelle') }} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--orange)', color: 'white', border: 'none', fontWeight: 700, fontSize: '0.75rem' }}>+ Remplir</button>
-                      )}
+                  <div key={m}>
+                    <div style={{ background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, borderRadius: 14, padding: '14px 16px', cursor: ev ? 'pointer' : 'default' }}
+                      onClick={() => ev && navigate(`/evaluations-bafa/${ev.id}`)}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
+                        <span style={{ fontWeight: 700, fontSize: '0.9rem', color: ev ? mom.color : 'var(--text2)', flex: 1 }}>{mom.label}</span>
+                        {ev ? (
+                          <>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>{avgScore(ev.scores)}/4</span>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setRadarOpen(radarOpen === ev.id ? null : ev.id) }}
+                              style={{ padding: '6px 10px', borderRadius: 8, background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, fontWeight: 700, fontSize: '0.72rem' }}
+                            >
+                              Radar
+                            </button>
+                          </>
+                        ) : (
+                          <button onClick={e => { e.stopPropagation(); navigate('/evaluations-bafa/nouvelle') }} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--orange)', color: 'white', border: 'none', fontWeight: 700, fontSize: '0.75rem' }}>+ Remplir</button>
+                        )}
+                      </div>
                     </div>
+                    {ev && radarOpen === ev.id && (
+                      <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 14, padding: '12px 8px' }}>
+                        <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} />
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -176,6 +194,12 @@ export default function EvaluationsList() {
                       {ev ? (
                         <>
                           <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>{avgScore(ev.scores)}/4</span>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setRadarOpen(radarOpen === ev.id ? null : ev.id) }}
+                            style={{ background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, borderRadius: 8, padding: '4px 8px', fontWeight: 700, fontSize: '0.7rem' }}
+                          >
+                            Radar
+                          </button>
                           <button onClick={e => { e.stopPropagation(); deleteEval(ev.id) }} style={{ background: 'none', border: 'none', color: 'var(--text2)', opacity: 0.4, fontSize: '0.85rem' }}>🗑</button>
                         </>
                       ) : (
@@ -184,6 +208,11 @@ export default function EvaluationsList() {
                     </div>
                   )
                 })}
+                {evList.map((ev) => radarOpen === ev.id ? (
+                  <div key={`radar-${ev.id}`} style={{ background: 'white', border: '1.5px solid var(--border)', borderRadius: 12, padding: '12px 8px' }}>
+                    <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} />
+                  </div>
+                ) : null)}
               </div>
             </div>
           ))}
