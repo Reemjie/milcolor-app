@@ -156,3 +156,37 @@ export function priorites(scores = {}, n = 3) {
       return { ...c, score: scores[c.id], fonction: f }
     })
 }
+
+/** Axes radar sans valeurs (pour multi-séries évolution). */
+export function axesRadarVides() {
+  return FONCTIONS.map((f) => ({
+    id: f.id,
+    label: f.court,
+    color: f.color,
+    value: null,
+  }))
+}
+
+/**
+ * Séries avant / pendant / après pour un radar d’évolution.
+ * `champ` = 'scores' | 'scores_directeur'
+ */
+export function seriesEvolution(evalsByMoment = {}, champ = 'scores') {
+  const styles = {
+    avant: { dashed: false },
+    pendant: { dashed: true },
+    apres: { dashed: false },
+  }
+  return MOMENTS.map((m) => {
+    const ev = evalsByMoment[m.id]
+    const scores = ev?.[champ] || {}
+    if (totalRemplis(scores) === 0) return null
+    const axes = moyennesRadar(scores)
+    return {
+      label: m.label.replace(' la session', ''),
+      color: m.color,
+      values: axes.map((a) => a.value),
+      dashed: styles[m.id]?.dashed ?? false,
+    }
+  }).filter(Boolean)
+}

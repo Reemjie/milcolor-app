@@ -3,7 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import EvalRadar from '../components/EvalRadar'
-import { moyennesRadar, moyenneGlobale, totalRemplis } from '../lib/evaluationBafa'
+import {
+  moyennesRadar,
+  moyenneGlobale,
+  totalRemplis,
+  axesRadarVides,
+  seriesEvolution,
+} from '../lib/evaluationBafa'
 
 const MOMENTS = {
   avant: { label: 'Avant', color: '#118AB2', bg: '#E8F4FF' },
@@ -23,6 +29,7 @@ export default function EvaluationsList() {
   const [searched, setSearched] = useState(false)
   const [myEvals, setMyEvals] = useState([])
   const [radarOpen, setRadarOpen] = useState(null)
+  const [evoMode, setEvoMode] = useState('auto') // 'auto' | 'dir'
   const [creating, setCreating] = useState(null)
 
   useEffect(() => { if (isAdmin) fetchEvals() }, [isAdmin])
@@ -175,7 +182,56 @@ export default function EvaluationsList() {
 
       {!isAdmin && searched && (
         <div>
-          <button onClick={() => { setSearched(false); setMyEvals([]) }} style={{ background: 'var(--bg)', border: '1.5px solid var(--border)', borderRadius: 10, padding: '7px 14px', fontWeight: 700, fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>← Retour</button>
+          <button onClick={() => { setSearched(false); setMyEvals([]); setRadarOpen(null); setEvoMode('auto') }} style={{ background: 'var(--bg)', border: '1.5px solid var(--border)', borderRadius: 10, padding: '7px 14px', fontWeight: 700, fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>← Retour</button>
+
+          {(() => {
+            const byMoment = Object.fromEntries(myEvals.map((e) => [e.moment, e]))
+            const evoAuto = seriesEvolution(byMoment, 'scores')
+            const evoDir = seriesEvolution(byMoment, 'scores_directeur')
+            if (evoAuto.length < 2 && evoDir.length < 2) return null
+            const active = evoMode === 'dir' && evoDir.length >= 2
+              ? 'dir'
+              : (evoAuto.length >= 2 ? 'auto' : 'dir')
+            return (
+              <div style={{ background: 'white', border: '2px solid var(--border)', borderRadius: 16, padding: '16px 12px', marginBottom: 16 }}>
+                <div style={{ fontWeight: 800, fontSize: '1rem', textAlign: 'center', marginBottom: 4 }}>📈 Mon évolution</div>
+                <p style={{ textAlign: 'center', fontSize: '0.78rem', color: 'var(--text2)', marginBottom: 12 }}>
+                  Avant → pendant → après, sur le même radar
+                </p>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+                  {evoAuto.length >= 2 && (
+                    <button
+                      onClick={() => setEvoMode('auto')}
+                      style={{
+                        padding: '8px 14px', borderRadius: 10, fontWeight: 700, fontSize: '0.8rem',
+                        border: `2px solid ${active === 'auto' ? 'var(--orange)' : 'var(--border)'}`,
+                        background: active === 'auto' ? '#FFF3EC' : 'white',
+                        color: active === 'auto' ? 'var(--orange)' : 'var(--text)',
+                      }}
+                    >
+                      Mon auto-éval
+                    </button>
+                  )}
+                  {evoDir.length >= 2 && (
+                    <button
+                      onClick={() => setEvoMode('dir')}
+                      style={{
+                        padding: '8px 14px', borderRadius: 10, fontWeight: 700, fontSize: '0.8rem',
+                        border: `2px solid ${active === 'dir' ? '#9B5DE5' : 'var(--border)'}`,
+                        background: active === 'dir' ? '#F3EDFA' : 'white',
+                        color: active === 'dir' ? '#9B5DE5' : 'var(--text)',
+                      }}
+                    >
+                      Avis directeur
+                    </button>
+                  )}
+                </div>
+                {active === 'auto' && <EvalRadar axes={axesRadarVides()} size={300} series={evoAuto} />}
+                {active === 'dir' && <EvalRadar axes={axesRadarVides()} size={300} series={evoDir} />}
+              </div>
+            )
+          })()}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {['avant', 'pendant', 'apres'].map(m => {
               const ev = myEvals.find(e => e.moment === m)
@@ -253,6 +309,45 @@ export default function EvaluationsList() {
                 <span style={{ fontWeight: 700, fontSize: '1rem', flex: 1 }}>{stagiaire}</span>
               </div>
               <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {(() => {
+                  const byMoment = Object.fromEntries(evList.map((e) => [e.moment, e]))
+                  const evoAuto = seriesEvolution(byMoment, 'scores')
+                  const evoDir = seriesEvolution(byMoment, 'scores_directeur')
+                  const evoKey = `evo-${stagiaire}`
+                  if (evoAuto.length < 2 && evoDir.length < 2) return null
+                  const show = radarOpen === evoKey || radarOpen === `${evoKey}-dir`
+                  const dirMode = radarOpen === `${evoKey}-dir` && evoDir.length >= 2
+                  return (
+                    <div style={{ background: 'var(--bg)', borderRadius: 12, padding: '12px 10px', border: '1.5px solid var(--border)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: show ? 10 : 0 }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.85rem', flex: 1 }}>📈 Évolution</span>
+                        {evoAuto.length >= 2 && (
+                          <button
+                            onClick={() => setRadarOpen(radarOpen === evoKey ? null : evoKey)}
+                            style={{ padding: '5px 10px', borderRadius: 8, fontWeight: 700, fontSize: '0.7rem', border: '1.5px solid var(--orange)', background: radarOpen === evoKey ? '#FFF3EC' : 'white', color: 'var(--orange)' }}
+                          >
+                            Auto
+                          </button>
+                        )}
+                        {evoDir.length >= 2 && (
+                          <button
+                            onClick={() => setRadarOpen(radarOpen === `${evoKey}-dir` ? null : `${evoKey}-dir`)}
+                            style={{ padding: '5px 10px', borderRadius: 8, fontWeight: 700, fontSize: '0.7rem', border: '1.5px solid #9B5DE5', background: radarOpen === `${evoKey}-dir` ? '#F3EDFA' : 'white', color: '#9B5DE5' }}
+                          >
+                            Dir.
+                          </button>
+                        )}
+                      </div>
+                      {show && (
+                        <EvalRadar
+                          axes={axesRadarVides()}
+                          size={260}
+                          series={dirMode ? evoDir : evoAuto}
+                        />
+                      )}
+                    </div>
+                  )
+                })()}
                 {['avant', 'pendant', 'apres'].map(m => {
                   const ev = evList.find(e => e.moment === m)
                   const mom = MOMENTS[m]
