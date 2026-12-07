@@ -436,11 +436,11 @@ export default function EvaluationBafa() {
               marginBottom: 16,
             }}>
               <div style={{ textAlign: 'center', fontWeight: 800, fontSize: '1rem', marginBottom: 4 }}>
-                {compare ? 'Comparaison des radars' : vueDirecteur ? `Profil vu par le directeur` : 'Ton profil d’animateur'}
+                {compare ? 'Comparaison des radars' : vueDirecteur ? 'Profil vu par le directeur' : 'Ton profil d’animateur'}
               </div>
               <p style={{ textAlign: 'center', fontSize: '0.78rem', color: 'var(--text2)', marginBottom: 8 }}>
                 {filled}/{total} critères notés
-                {compare ? ' · trait plein = ton avis, pointillés = l’autre' : ''}
+                {compare ? ' · trait plein = ton avis, pointillés = l’auto' : ''}
               </p>
               <EvalRadar
                 axes={radarAxes}
@@ -449,6 +449,28 @@ export default function EvaluationBafa() {
                 seriesLabel={vueDirecteur ? 'Directeur' : 'Auto-évaluation'}
               />
             </div>
+
+            {!vueDirecteur && totalRemplis(scoresDirecteur) > 0 && (
+              <div style={{
+                background: 'white',
+                border: '2px solid #9B5DE5',
+                borderRadius: 16,
+                padding: '16px 12px 12px',
+                marginBottom: 16,
+              }}>
+                <div style={{ textAlign: 'center', fontWeight: 800, fontSize: '1rem', marginBottom: 4, color: '#9B5DE5' }}>
+                  Radar du directeur
+                </div>
+                <p style={{ textAlign: 'center', fontSize: '0.78rem', color: 'var(--text2)', marginBottom: 8 }}>
+                  Comment le directeur te voit sur les 6 missions
+                </p>
+                <EvalRadar
+                  axes={moyennesRadar(scoresDirecteur)}
+                  size={300}
+                  seriesLabel="Directeur"
+                />
+              </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
               {FONCTIONS.map((f) => {

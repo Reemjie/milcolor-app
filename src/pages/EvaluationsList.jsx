@@ -199,8 +199,16 @@ export default function EvaluationsList() {
                             onClick={() => setRadarOpen(radarOpen === ev.id ? null : ev.id)}
                             style={{ padding: '6px 10px', borderRadius: 8, background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, fontWeight: 700, fontSize: '0.72rem' }}
                           >
-                            Radar
+                            Mon radar
                           </button>
+                          {totalRemplis(ev.scores_directeur || {}) > 0 && (
+                            <button
+                              onClick={() => setRadarOpen(radarOpen === `${ev.id}-dir` ? null : `${ev.id}-dir`)}
+                              style={{ padding: '6px 10px', borderRadius: 8, background: '#9B5DE5', border: 'none', color: 'white', fontWeight: 700, fontSize: '0.72rem' }}
+                            >
+                              Radar directeur
+                            </button>
+                          )}
                         </>
                       ) : (
                         <button onClick={() => navigate('/evaluations-bafa/nouvelle')} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--orange)', color: 'white', border: 'none', fontWeight: 700, fontSize: '0.75rem' }}>+ Remplir</button>
@@ -209,7 +217,15 @@ export default function EvaluationsList() {
                   </div>
                   {ev && radarOpen === ev.id && (
                     <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 14, padding: '12px 8px' }}>
-                      <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} seriesLabel="Auto-évaluation" />
+                      <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} seriesLabel="Mon auto-évaluation" />
+                    </div>
+                  )}
+                  {ev && radarOpen === `${ev.id}-dir` && (
+                    <div style={{ marginTop: 8, background: 'white', border: '1.5px solid #9B5DE5', borderRadius: 14, padding: '12px 8px' }}>
+                      <p style={{ textAlign: 'center', fontSize: '0.8rem', fontWeight: 700, color: '#9B5DE5', marginBottom: 8 }}>
+                        Évaluation du directeur
+                      </p>
+                      <EvalRadar axes={moyennesRadar(ev.scores_directeur || {})} size={260} seriesLabel="Directeur" />
                     </div>
                   )}
                 </div>
