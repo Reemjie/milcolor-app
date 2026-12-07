@@ -44,6 +44,12 @@ export default function EvaluationBafa() {
     else if (vueDirecteur && (nom || prenom)) setStep(1)
   }, [id])
 
+  useEffect(() => {
+    if (searchParams.get('vue') === 'directeur' && !isAdmin) {
+      navigate(isEdit ? `/evaluations-bafa/${id}` : '/evaluations-bafa', { replace: true })
+    }
+  }, [isAdmin, searchParams, id, isEdit, navigate])
+
   async function fetchEval() {
     setLoading(true)
     const { data } = await supabase.from('evaluations_bafa').select('*').eq('id', id).single()
@@ -123,14 +129,15 @@ export default function EvaluationBafa() {
   const filled = totalRemplis(activeScores)
   const total = ALL_CRITERES.length
   const radarAxes = moyennesRadar(activeScores)
-  const otherAxes = moyennesRadar(vueDirecteur ? scores : scoresDirecteur)
-  const otherFilled = totalRemplis(vueDirecteur ? scores : scoresDirecteur)
+  const otherAxes = moyennesRadar(scores)
+  const otherFilled = totalRemplis(scores)
   const tops = priorites(activeScores, 3)
-  const compare = otherFilled > 0
+  // Comparaison réservée à l’espace directeur
+  const compare = vueDirecteur && otherFilled > 0
     ? {
         values: otherAxes.map((a) => a.value),
-        color: vueDirecteur ? '#FF6B35' : '#118AB2',
-        label: vueDirecteur ? 'Auto-évaluation' : 'Directeur',
+        color: '#FF6B35',
+        label: 'Auto-évaluation',
       }
     : null
 
@@ -446,7 +453,7 @@ export default function EvaluationBafa() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
               {FONCTIONS.map((f) => {
                 const avg = moyenneFonction(f, activeScores)
-                const avgOther = moyenneFonction(f, vueDirecteur ? scores : scoresDirecteur)
+                const avgAuto = vueDirecteur ? moyenneFonction(f, scores) : null
                 return (
                   <button
                     key={f.id}
@@ -463,9 +470,9 @@ export default function EvaluationBafa() {
                     <div style={{ fontSize: '1.25rem', fontWeight: 800, color: f.color, fontFamily: 'Fredoka, sans-serif' }}>
                       {avg == null ? '—' : `${avg.toFixed(1)}`}<span style={{ fontSize: '0.75rem' }}>/4</span>
                     </div>
-                    {avgOther != null && (
+                    {avgAuto != null && (
                       <div style={{ fontSize: '0.68rem', color: 'var(--text2)', marginTop: 2 }}>
-                        {vueDirecteur ? 'Auto' : 'Dir.'} : {avgOther.toFixed(1)}
+                        Auto : {avgAuto.toFixed(1)}
                       </div>
                     )}
                   </button>

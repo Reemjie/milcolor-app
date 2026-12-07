@@ -177,10 +177,9 @@ export default function EvaluationsList() {
         <div>
           <button onClick={() => { setSearched(false); setMyEvals([]) }} style={{ background: 'var(--bg)', border: '1.5px solid var(--border)', borderRadius: 10, padding: '7px 14px', fontWeight: 700, fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>← Retour</button>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {['avant', 'pendant', 'apres'].map(m => {
+              {['avant', 'pendant', 'apres'].map(m => {
               const ev = myEvals.find(e => e.moment === m)
               const mom = MOMENTS[m]
-              const rc = ev ? radarCompare(ev) : null
               return (
                 <div key={m}>
                   <div style={{ background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, borderRadius: 14, padding: '14px 16px' }}>
@@ -208,9 +207,9 @@ export default function EvaluationsList() {
                       )}
                     </div>
                   </div>
-                  {ev && radarOpen === ev.id && rc && (
+                  {ev && radarOpen === ev.id && (
                     <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 14, padding: '12px 8px' }}>
-                      <EvalRadar axes={rc.axes} size={260} compare={rc.compare} seriesLabel={rc.seriesLabel} />
+                      <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} seriesLabel="Auto-évaluation" />
                     </div>
                   )}
                 </div>
