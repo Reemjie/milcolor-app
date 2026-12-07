@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import EvalRadar from '../components/EvalRadar'
 import {
@@ -15,15 +16,19 @@ import {
 
 export default function EvaluationBafa() {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
+  const { isAdmin } = useAuth()
   const isEdit = !!id && id !== 'nouvelle'
+  const vueDirecteur = searchParams.get('vue') === 'directeur' && isAdmin
 
   const [step, setStep] = useState(0)
-  const [nom, setNom] = useState('')
-  const [prenom, setPrenom] = useState('')
+  const [nom, setNom] = useState(searchParams.get('nom') || '')
+  const [prenom, setPrenom] = useState(searchParams.get('prenom') || '')
   const [pin, setPin] = useState('')
-  const [moment, setMoment] = useState('avant')
+  const [moment, setMoment] = useState(searchParams.get('moment') || 'avant')
   const [scores, setScores] = useState({})
+  const [scoresDirecteur, setScoresDirecteur] = useState({})
   const [objectifsDebut, setObjectifsDebut] = useState('')
   const [pointsATravailler, setPointsATravailler] = useState('')
   const [objectifsEval, setObjectifsEval] = useState('')
@@ -31,7 +36,13 @@ export default function EvaluationBafa() {
   const [loading, setLoading] = useState(false)
   const [activeFn, setActiveFn] = useState(FONCTIONS[0].id)
 
-  useEffect(() => { if (isEdit) fetchEval() }, [id])
+  const activeScores = vueDirecteur ? scoresDirecteur : scores
+  const setActiveScores = vueDirecteur ? setScoresDirecteur : setScores
+
+  useEffect(() => {
+    if (isEdit) fetchEval()
+    else if (vueDirecteur && (nom || prenom)) setStep(1)
+  }, [id])
 
   async function fetchEval() {
     setLoading(true)
@@ -41,48 +52,87 @@ export default function EvaluationBafa() {
       setPrenom(data.stagiaire_prenom)
       setMoment(data.moment)
       const sc = normalizeScores(data.scores || {})
+      const scDir = normalizeScores(data.scores_directeur || {})
       setScores(sc)
+      setScoresDirecteur(scDir)
       setPin(data.pin || '')
       setObjectifsDebut(data.objectifs_debut || '')
       setPointsATravailler(data.points_a_travailler || '')
       setObjectifsEval(data.objectifs_evaluation || '')
-      if (totalRemplis(sc) > 0) setStep(2)
+      const filledActive = totalRemplis(vueDirecteur ? scDir : sc)
+      if (filledActive > 0) setStep(2)
+      else if (vueDirecteur) setStep(1)
     }
     setLoading(false)
   }
 
   function setScore(critereId, val) {
-    setScores((s) => ({ ...s, [critereId]: val }))
+    setActiveScores((s) => ({ ...s, [critereId]: val }))
   }
 
   async function save() {
     if (!nom || !prenom) return
+    if (!vueDirecteur && pin.length < 4) return
     setSaving(true)
-    const payload = {
-      stagiaire_nom: nom.trim().toUpperCase(),
-      stagiaire_prenom: prenom.trim(),
-      pin: pin.trim(),
-      moment,
-      scores,
-      objectifs_debut: objectifsDebut,
-      points_a_travailler: pointsATravailler,
-      objectifs_evaluation: objectifsEval,
-      updated_at: new Date().toISOString(),
-    }
-    if (isEdit) {
-      await supabase.from('evaluations_bafa').update(payload).eq('id', id)
+
+    if (vueDirecteur) {
+      const payload = {
+        scores_directeur: scoresDirecteur,
+        updated_at: new Date().toISOString(),
+      }
+      if (isEdit) {
+        await supabase.from('evaluations_bafa').update(payload).eq('id', id)
+      } else {
+        const { data, error } = await supabase.from('evaluations_bafa').insert([{
+          stagiaire_nom: nom.trim().toUpperCase(),
+          stagiaire_prenom: prenom.trim(),
+          pin: pin.trim() || '0000',
+          moment,
+          scores: {},
+          scores_directeur: scoresDirecteur,
+          updated_at: new Date().toISOString(),
+        }]).select('id').single()
+        if (error) { setSaving(false); alert(error.message); return }
+        setSaving(false)
+        navigate(`/evaluations-bafa/${data.id}?vue=directeur`)
+        return
+      }
     } else {
-      await supabase.from('evaluations_bafa').insert([payload])
+      const payload = {
+        stagiaire_nom: nom.trim().toUpperCase(),
+        stagiaire_prenom: prenom.trim(),
+        pin: pin.trim(),
+        moment,
+        scores,
+        objectifs_debut: objectifsDebut,
+        points_a_travailler: pointsATravailler,
+        objectifs_evaluation: objectifsEval,
+        updated_at: new Date().toISOString(),
+      }
+      if (isEdit) {
+        await supabase.from('evaluations_bafa').update(payload).eq('id', id)
+      } else {
+        await supabase.from('evaluations_bafa').insert([payload])
+      }
     }
     setSaving(false)
     navigate('/evaluations-bafa')
   }
 
   const fn = FONCTIONS.find((f) => f.id === activeFn) || FONCTIONS[0]
-  const filled = totalRemplis(scores)
+  const filled = totalRemplis(activeScores)
   const total = ALL_CRITERES.length
-  const radarAxes = moyennesRadar(scores)
-  const tops = priorites(scores, 3)
+  const radarAxes = moyennesRadar(activeScores)
+  const otherAxes = moyennesRadar(vueDirecteur ? scores : scoresDirecteur)
+  const otherFilled = totalRemplis(vueDirecteur ? scores : scoresDirecteur)
+  const tops = priorites(activeScores, 3)
+  const compare = otherFilled > 0
+    ? {
+        values: otherAxes.map((a) => a.value),
+        color: vueDirecteur ? '#FF6B35' : '#118AB2',
+        label: vueDirecteur ? 'Auto-évaluation' : 'Directeur',
+      }
+    : null
 
   if (loading) return <div className="spinner" style={{ marginTop: 80 }} />
 
@@ -96,7 +146,9 @@ export default function EvaluationBafa() {
           ←
         </button>
         <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: '1.3rem' }}>⭐ Auto-évaluation</h1>
+          <h1 style={{ fontSize: '1.3rem' }}>
+            {vueDirecteur ? '✦ Évaluation directeur' : '⭐ Auto-évaluation'}
+          </h1>
           {nom && (
             <p style={{ color: 'var(--text2)', fontSize: '0.82rem' }}>
               {prenom} {nom} · {MOMENTS.find((m) => m.id === moment)?.label}
@@ -110,23 +162,46 @@ export default function EvaluationBafa() {
         )}
       </div>
 
+      {vueDirecteur && (
+        <div style={{
+          margin: '10px 16px 0',
+          padding: '10px 14px',
+          borderRadius: 12,
+          background: '#F3EDFA',
+          border: '1.5px solid #9B5DE5',
+          fontSize: '0.82rem',
+          lineHeight: 1.4,
+          color: '#5B3A8C',
+          fontWeight: 600,
+        }}>
+          Même grille que l’auto-évaluation. Note {prenom || 'le/la stagiaire'} selon ce que tu observes —
+          le radar comparera les deux avis.
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 6, padding: '12px 16px', alignItems: 'center' }}>
         {['Infos', 'Fonctions', 'Radar'].map((s, i) => (
           <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: i < 2 ? 1 : 'none' }}>
             <div style={{
               width: 28, height: 28, borderRadius: '50%',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: step >= i ? 'var(--orange)' : 'var(--border)',
+              background: step >= i ? (vueDirecteur ? '#9B5DE5' : 'var(--orange)') : 'var(--border)',
               color: step >= i ? 'white' : 'var(--text2)',
               fontWeight: 700, fontSize: '0.78rem', flexShrink: 0,
             }}>
               {i + 1}
             </div>
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: step >= i ? 'var(--orange)' : 'var(--text2)' }}>
+            <span style={{
+              fontSize: '0.75rem', fontWeight: 700,
+              color: step >= i ? (vueDirecteur ? '#9B5DE5' : 'var(--orange)') : 'var(--text2)',
+            }}>
               {s}
             </span>
             {i < 2 && (
-              <div style={{ flex: 1, height: 2, background: step > i ? 'var(--orange)' : 'var(--border)', borderRadius: 2 }} />
+              <div style={{
+                flex: 1, height: 2, borderRadius: 2,
+                background: step > i ? (vueDirecteur ? '#9B5DE5' : 'var(--orange)') : 'var(--border)',
+              }} />
             )}
           </div>
         ))}
@@ -145,20 +220,22 @@ export default function EvaluationBafa() {
                 <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="DUPONT" style={iStyle} />
               </div>
             </div>
-            <div style={{ marginBottom: 16 }}>
-              <label style={lStyle}>Code PIN *</label>
-              <input
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="4 chiffres ex: 1234"
-                maxLength={4}
-                inputMode="numeric"
-                style={{ ...iStyle, letterSpacing: '0.3em', textAlign: 'center', fontSize: '1.2rem' }}
-              />
-              <p style={{ fontSize: '0.75rem', color: 'var(--text2)', marginTop: 4 }}>
-                Ce code te permettra de retrouver ton évaluation plus tard
-              </p>
-            </div>
+            {!vueDirecteur && (
+              <div style={{ marginBottom: 16 }}>
+                <label style={lStyle}>Code PIN *</label>
+                <input
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="4 chiffres ex: 1234"
+                  maxLength={4}
+                  inputMode="numeric"
+                  style={{ ...iStyle, letterSpacing: '0.3em', textAlign: 'center', fontSize: '1.2rem' }}
+                />
+                <p style={{ fontSize: '0.75rem', color: 'var(--text2)', marginTop: 4 }}>
+                  Ce code te permettra de retrouver ton évaluation plus tard
+                </p>
+              </div>
+            )}
             <label style={lStyle}>Moment de l&apos;évaluation</label>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 24 }}>
               {MOMENTS.map((m) => (
@@ -181,9 +258,13 @@ export default function EvaluationBafa() {
             </div>
             <button
               className="btn btn-primary"
-              style={{ width: '100%', padding: '15px', opacity: !nom || !prenom || pin.length < 4 ? 0.6 : 1 }}
+              style={{
+                width: '100%', padding: '15px',
+                opacity: !nom || !prenom || (!vueDirecteur && pin.length < 4) ? 0.6 : 1,
+                background: vueDirecteur ? '#9B5DE5' : undefined,
+              }}
               onClick={() => setStep(1)}
-              disabled={!nom || !prenom || pin.length < 4}
+              disabled={!nom || !prenom || (!vueDirecteur && pin.length < 4)}
             >
               Suivant →
             </button>
@@ -193,12 +274,14 @@ export default function EvaluationBafa() {
         {step === 1 && (
           <div>
             <p style={{ fontSize: '0.85rem', color: 'var(--text2)', marginBottom: 12, lineHeight: 1.45 }}>
-              Note-toi sur les <b>6 missions</b> de l’animateur. Des phrases simples : 1 = pas du tout, 4 = oui clairement.
+              {vueDirecteur
+                ? <>Note <b>{prenom || 'le/la stagiaire'}</b> sur les 6 missions : 1 = pas du tout, 4 = oui clairement.</>
+                : <>Note-toi sur les <b>6 missions</b> de l’animateur : 1 = pas du tout, 4 = oui clairement.</>}
             </p>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14, overflowX: 'auto', paddingBottom: 4 }}>
               {FONCTIONS.map((f) => {
-                const nFilled = f.criteres.filter((c) => scores[c.id] > 0).length
+                const nFilled = f.criteres.filter((c) => activeScores[c.id] > 0).length
                 const active = activeFn === f.id
                 return (
                   <button
@@ -251,7 +334,7 @@ export default function EvaluationBafa() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
               {fn.criteres.map((critere) => {
-                const score = scores[critere.id] || 0
+                const score = activeScores[critere.id] || 0
                 return (
                   <div
                     key={critere.id}
@@ -265,7 +348,6 @@ export default function EvaluationBafa() {
                     <p style={{
                       fontSize: '0.85rem',
                       lineHeight: 1.4,
-                      marginBottom: 10,
                       fontWeight: score > 0 ? 700 : 400,
                       margin: '0 0 10px',
                     }}>
@@ -310,12 +392,12 @@ export default function EvaluationBafa() {
                       </button>
                     ) : <div style={{ flex: 1 }} />}
                     {next ? (
-                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px' }} onClick={() => setActiveFn(next.id)}>
+                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px', background: vueDirecteur ? '#9B5DE5' : undefined }} onClick={() => setActiveFn(next.id)}>
                         {next.court} →
                       </button>
                     ) : (
-                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px' }} onClick={() => setStep(2)}>
-                        Voir mon radar →
+                      <button className="btn btn-primary" style={{ flex: 1, padding: '12px', background: vueDirecteur ? '#9B5DE5' : undefined }} onClick={() => setStep(2)}>
+                        Voir le radar →
                       </button>
                     )}
                   </div>
@@ -347,17 +429,24 @@ export default function EvaluationBafa() {
               marginBottom: 16,
             }}>
               <div style={{ textAlign: 'center', fontWeight: 800, fontSize: '1rem', marginBottom: 4 }}>
-                Ton profil d’animateur
+                {compare ? 'Comparaison des radars' : vueDirecteur ? `Profil vu par le directeur` : 'Ton profil d’animateur'}
               </div>
               <p style={{ textAlign: 'center', fontSize: '0.78rem', color: 'var(--text2)', marginBottom: 8 }}>
-                {filled}/{total} critères · plus le polygone est grand, plus tu te sens à l’aise
+                {filled}/{total} critères notés
+                {compare ? ' · trait plein = ton avis, pointillés = l’autre' : ''}
               </p>
-              <EvalRadar axes={radarAxes} size={300} />
+              <EvalRadar
+                axes={radarAxes}
+                size={300}
+                compare={compare}
+                seriesLabel={vueDirecteur ? 'Directeur' : 'Auto-évaluation'}
+              />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
               {FONCTIONS.map((f) => {
-                const avg = moyenneFonction(f, scores)
+                const avg = moyenneFonction(f, activeScores)
+                const avgOther = moyenneFonction(f, vueDirecteur ? scores : scoresDirecteur)
                 return (
                   <button
                     key={f.id}
@@ -374,6 +463,11 @@ export default function EvaluationBafa() {
                     <div style={{ fontSize: '1.25rem', fontWeight: 800, color: f.color, fontFamily: 'Fredoka, sans-serif' }}>
                       {avg == null ? '—' : `${avg.toFixed(1)}`}<span style={{ fontSize: '0.75rem' }}>/4</span>
                     </div>
+                    {avgOther != null && (
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text2)', marginTop: 2 }}>
+                        {vueDirecteur ? 'Auto' : 'Dir.'} : {avgOther.toFixed(1)}
+                      </div>
+                    )}
                   </button>
                 )
               })}
@@ -413,40 +507,48 @@ export default function EvaluationBafa() {
               </div>
             )}
 
-            <label style={lStyle}>Points supplémentaires à travailler</label>
-            <textarea
-              value={pointsATravailler}
-              onChange={(e) => setPointsATravailler(e.target.value)}
-              placeholder="Ajoute ici d’autres points à travailler…"
-              rows={3}
-              style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
-            />
+            {!vueDirecteur && (
+              <>
+                <label style={lStyle}>Points supplémentaires à travailler</label>
+                <textarea
+                  value={pointsATravailler}
+                  onChange={(e) => setPointsATravailler(e.target.value)}
+                  placeholder="Ajoute ici d’autres points à travailler…"
+                  rows={3}
+                  style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
+                />
 
-            <label style={lStyle}>Objectifs fixés en début de stage</label>
-            <textarea
-              value={objectifsDebut}
-              onChange={(e) => setObjectifsDebut(e.target.value)}
-              placeholder="Quels objectifs tu t’étais fixés au départ ?"
-              rows={3}
-              style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
-            />
+                <label style={lStyle}>Objectifs fixés en début de stage</label>
+                <textarea
+                  value={objectifsDebut}
+                  onChange={(e) => setObjectifsDebut(e.target.value)}
+                  placeholder="Quels objectifs tu t’étais fixés au départ ?"
+                  rows={3}
+                  style={{ ...iStyle, resize: 'vertical', marginBottom: 16 }}
+                />
 
-            <label style={lStyle}>Évaluation des objectifs</label>
-            <textarea
-              value={objectifsEval}
-              onChange={(e) => setObjectifsEval(e.target.value)}
-              placeholder="Où en es-tu par rapport à ces objectifs ?"
-              rows={3}
-              style={{ ...iStyle, resize: 'vertical', marginBottom: 20 }}
-            />
+                <label style={lStyle}>Évaluation des objectifs</label>
+                <textarea
+                  value={objectifsEval}
+                  onChange={(e) => setObjectifsEval(e.target.value)}
+                  placeholder="Où en es-tu par rapport à ces objectifs ?"
+                  rows={3}
+                  style={{ ...iStyle, resize: 'vertical', marginBottom: 20 }}
+                />
+              </>
+            )}
 
             <button
               className="btn btn-primary"
-              style={{ width: '100%', padding: '15px', opacity: saving ? 0.6 : 1 }}
+              style={{
+                width: '100%', padding: '15px',
+                opacity: saving ? 0.6 : 1,
+                background: vueDirecteur ? '#9B5DE5' : undefined,
+              }}
               onClick={save}
               disabled={saving}
             >
-              {saving ? '⏳ Enregistrement…' : '💾 Soumettre l’évaluation'}
+              {saving ? '⏳ Enregistrement…' : vueDirecteur ? '💾 Enregistrer mon évaluation' : '💾 Soumettre l’évaluation'}
             </button>
           </div>
         )}
@@ -455,7 +557,6 @@ export default function EvaluationBafa() {
   )
 }
 
-/** Accepte l’ancien format (clés = texte) ou le nouveau (clés = id). */
 function normalizeScores(raw) {
   if (!raw || typeof raw !== 'object') return {}
   const byLabel = new Map(ALL_CRITERES.map((c) => [c.label, c.id]))

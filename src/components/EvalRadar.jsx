@@ -11,7 +11,8 @@ export default function EvalRadar({
   axes = [],
   size = 280,
   showLegend = true,
-  compare = null, // optional 2nd series { values: number[], color, label }
+  compare = null, // { values, color, label }
+  seriesLabel = null, // label de la série principale
 }) {
   const n = axes.length
   if (n < 3) return null
@@ -21,8 +22,9 @@ export default function EvalRadar({
   const cy = size / 2
   const R = size / 2 - pad
   const step = 360 / n
-
   const rings = [1, 2, 3, 4]
+  const mainColor = 'var(--orange, #FF6B35)'
+  const cmpColor = compare?.color || '#118AB2'
 
   function pointsFor(values) {
     return values
@@ -36,6 +38,7 @@ export default function EvalRadar({
 
   const values = axes.map((a) => a.value)
   const hasData = values.some((v) => v != null && v > 0)
+  const hasCompare = Array.isArray(compare?.values) && compare.values.some((v) => v != null && v > 0)
 
   return (
     <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
@@ -46,7 +49,6 @@ export default function EvalRadar({
         role="img"
         aria-label="Radar des 6 fonctions de l’animateur"
       >
-        {/* Cercles de niveau */}
         {rings.map((lvl) => (
           <circle
             key={lvl}
@@ -60,7 +62,6 @@ export default function EvalRadar({
           />
         ))}
 
-        {/* Axes + labels */}
         {axes.map((axe, i) => {
           const tip = polar(cx, cy, R, i * step)
           const lab = polar(cx, cy, R + 18, i * step)
@@ -85,26 +86,42 @@ export default function EvalRadar({
           )
         })}
 
-        {/* Série de comparaison (ex. avant) */}
-        {compare?.values && (
-          <polygon
-            points={pointsFor(compare.values)}
-            fill={compare.color || '#118AB2'}
-            fillOpacity={0.12}
-            stroke={compare.color || '#118AB2'}
-            strokeWidth={1.5}
-            strokeDasharray="4 3"
-          />
+        {hasCompare && (
+          <>
+            <polygon
+              points={pointsFor(compare.values)}
+              fill={cmpColor}
+              fillOpacity={0.12}
+              stroke={cmpColor}
+              strokeWidth={2}
+              strokeDasharray="5 4"
+              strokeLinejoin="round"
+            />
+            {compare.values.map((v, i) => {
+              if (v == null || v <= 0) return null
+              const p = polar(cx, cy, (Math.min(MAX, v) / MAX) * R, i * step)
+              return (
+                <circle
+                  key={`cmp-${i}`}
+                  cx={p.x}
+                  cy={p.y}
+                  r={4}
+                  fill={cmpColor}
+                  stroke="white"
+                  strokeWidth={1.5}
+                />
+              )
+            })}
+          </>
         )}
 
-        {/* Série principale */}
         {hasData && (
           <>
             <polygon
               points={pointsFor(values)}
-              fill="var(--orange, #FF6B35)"
+              fill={mainColor}
               fillOpacity={0.22}
-              stroke="var(--orange, #FF6B35)"
+              stroke={mainColor}
               strokeWidth={2.5}
               strokeLinejoin="round"
             />
@@ -117,7 +134,7 @@ export default function EvalRadar({
                   cx={p.x}
                   cy={p.y}
                   r={4.5}
-                  fill={axe.color || 'var(--orange, #FF6B35)'}
+                  fill={axe.color || mainColor}
                   stroke="white"
                   strokeWidth={1.5}
                 />
@@ -126,35 +143,59 @@ export default function EvalRadar({
           </>
         )}
 
-        {/* Centre */}
         <circle cx={cx} cy={cy} r={3} fill="var(--text2, #999)" />
       </svg>
 
+      {(seriesLabel || hasCompare) && (
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', justifyContent: 'center' }}>
+          {seriesLabel && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700 }}>
+              <span style={{ width: 18, height: 3, borderRadius: 2, background: mainColor }} />
+              {seriesLabel}
+            </div>
+          )}
+          {hasCompare && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', fontWeight: 700, color: cmpColor }}>
+              <span style={{ width: 18, height: 0, borderTop: `3px dashed ${cmpColor}` }} />
+              {compare.label || 'Comparaison'}
+            </div>
+          )}
+        </div>
+      )}
+
       {showLegend && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', maxWidth: size + 40 }}>
-          {axes.map((axe) => (
-            <div
-              key={axe.id || axe.label}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                background: 'white',
-                border: '1.5px solid var(--border)',
-                borderRadius: 999,
-                padding: '4px 10px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                color: 'var(--text)',
-              }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: axe.color, flexShrink: 0 }} />
-              {axe.label}
-              <span style={{ color: axe.color }}>
-                {axe.value == null ? '—' : `${axe.value.toFixed(1)}`}
-              </span>
-            </div>
-          ))}
+          {axes.map((axe, i) => {
+            const cmpVal = hasCompare ? compare.values[i] : null
+            return (
+              <div
+                key={axe.id || axe.label}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: 'white',
+                  border: '1.5px solid var(--border)',
+                  borderRadius: 999,
+                  padding: '4px 10px',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  color: 'var(--text)',
+                }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: axe.color, flexShrink: 0 }} />
+                {axe.label}
+                <span style={{ color: 'var(--orange, #FF6B35)' }}>
+                  {axe.value == null ? '—' : axe.value.toFixed(1)}
+                </span>
+                {hasCompare && (
+                  <span style={{ color: cmpColor }}>
+                    / {cmpVal == null ? '—' : Number(cmpVal).toFixed(1)}
+                  </span>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

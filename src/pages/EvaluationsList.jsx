@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import EvalRadar from '../components/EvalRadar'
-import { moyennesRadar, moyenneGlobale } from '../lib/evaluationBafa'
+import { moyennesRadar, moyenneGlobale, totalRemplis } from '../lib/evaluationBafa'
 
 const MOMENTS = {
   avant: { label: 'Avant', color: '#118AB2', bg: '#E8F4FF' },
@@ -22,6 +22,8 @@ export default function EvaluationsList() {
   const [pinError, setPinError] = useState(false)
   const [searched, setSearched] = useState(false)
   const [myEvals, setMyEvals] = useState([])
+  const [radarOpen, setRadarOpen] = useState(null)
+  const [creating, setCreating] = useState(null)
 
   useEffect(() => { if (isAdmin) fetchEvals() }, [isAdmin])
 
@@ -57,10 +59,30 @@ export default function EvaluationsList() {
     fetchEvals()
   }
 
+  async function ouvrirAvisDirecteur(stagiairePrenom, stagiaireNom, moment, existing) {
+    if (existing) {
+      navigate(`/evaluations-bafa/${existing.id}?vue=directeur`)
+      return
+    }
+    const key = `${stagiairePrenom}|${stagiaireNom}|${moment}`
+    setCreating(key)
+    const { data, error } = await supabase.from('evaluations_bafa').insert([{
+      stagiaire_prenom: stagiairePrenom,
+      stagiaire_nom: stagiaireNom,
+      moment,
+      pin: '0000',
+      scores: {},
+      scores_directeur: {},
+    }]).select('id').single()
+    setCreating(null)
+    if (error) { alert(error.message); return }
+    navigate(`/evaluations-bafa/${data.id}?vue=directeur`)
+  }
+
   const grouped = evals.reduce((acc, e) => {
     const key = `${e.stagiaire_prenom} ${e.stagiaire_nom}`
-    if (!acc[key]) acc[key] = []
-    acc[key].push(e)
+    if (!acc[key]) acc[key] = { prenom: e.stagiaire_prenom, nom: e.stagiaire_nom, list: [] }
+    acc[key].list.push(e)
     return acc
   }, {})
 
@@ -69,26 +91,61 @@ export default function EvaluationsList() {
     return m == null ? null : m.toFixed(1)
   }
 
-  const [radarOpen, setRadarOpen] = useState(null)
+  function radarCompare(ev) {
+    const auto = moyennesRadar(ev.scores || {})
+    const dir = moyennesRadar(ev.scores_directeur || {})
+    const hasAuto = totalRemplis(ev.scores || {}) > 0
+    const hasDir = totalRemplis(ev.scores_directeur || {}) > 0
+    if (hasDir) {
+      return {
+        axes: dir,
+        seriesLabel: 'Directeur',
+        compare: hasAuto
+          ? { values: auto.map((a) => a.value), color: '#FF6B35', label: 'Auto-évaluation' }
+          : null,
+      }
+    }
+    return {
+      axes: auto,
+      seriesLabel: 'Auto-évaluation',
+      compare: null,
+    }
+  }
 
   return (
     <div className="page-enter" style={{ padding: '20px 16px' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
         <div>
           <h1 style={{ fontSize: '1.6rem' }}>⭐ Évaluations BAFA</h1>
-          {isAdmin && <p style={{ color: 'var(--text2)', fontSize: '0.85rem', marginTop: 2 }}>{Object.keys(grouped).length} stagiaire{Object.keys(grouped).length > 1 ? 's' : ''}</p>}
+          {isAdmin && (
+            <p style={{ color: 'var(--text2)', fontSize: '0.85rem', marginTop: 2 }}>
+              {Object.keys(grouped).length} stagiaire{Object.keys(grouped).length > 1 ? 's' : ''}
+            </p>
+          )}
         </div>
-        <button className="btn btn-primary" onClick={() => navigate('/evaluations-bafa/nouvelle')}>+ Évaluation</button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {isAdmin && (
+            <button
+              className="btn"
+              style={{ background: '#9B5DE5', color: 'white', border: 'none', padding: '10px 12px', fontSize: '0.8rem' }}
+              onClick={() => navigate('/evaluations-bafa/nouvelle?vue=directeur')}
+            >
+              + Mon avis
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={() => navigate('/evaluations-bafa/nouvelle')}>+ Auto</button>
+        </div>
       </div>
 
       {loading && <div className="spinner" />}
 
-      {/* Espace animateur */}
       {!isAdmin && !searched && (
         <div style={{ background: 'white', borderRadius: 16, padding: '24px 20px', boxShadow: 'var(--shadow)', marginBottom: 20 }}>
           <div style={{ fontSize: '2rem', textAlign: 'center', marginBottom: 12 }}>⭐</div>
           <p style={{ textAlign: 'center', fontWeight: 700, marginBottom: 4 }}>Retrouve ton évaluation</p>
-          <p style={{ textAlign: 'center', fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>Entre ton nom et prénom pour accéder à tes auto-évaluations</p>
+          <p style={{ textAlign: 'center', fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>
+            Entre ton nom et prénom pour accéder à tes auto-évaluations
+          </p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
             <div>
               <label style={{ display: 'block', marginBottom: 6, fontWeight: 700, fontSize: '0.82rem' }}>Prénom</label>
@@ -103,7 +160,7 @@ export default function EvaluationsList() {
           </div>
           <div style={{ marginBottom: 12 }}>
             <label style={{ display: 'block', marginBottom: 6, fontWeight: 700, fontSize: '0.82rem' }}>Code PIN</label>
-            <input value={searchPin} onChange={e => { setSearchPin(e.target.value.replace(/\D/g,'').slice(0,4)); setPinError(false) }}
+            <input value={searchPin} onChange={e => { setSearchPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setPinError(false) }}
               placeholder="4 chiffres" maxLength={4} inputMode="numeric"
               style={{ width: '100%', padding: '11px 12px', borderRadius: 10, border: `2px solid ${pinError ? '#e74c3c' : 'var(--border)'}`, fontSize: '1.1rem', background: 'var(--bg)', letterSpacing: '0.3em', textAlign: 'center' }}
               onKeyDown={e => e.key === 'Enter' && searchMyEvals()} />
@@ -116,55 +173,53 @@ export default function EvaluationsList() {
         </div>
       )}
 
-      {/* Résultats animateur */}
       {!isAdmin && searched && (
         <div>
           <button onClick={() => { setSearched(false); setMyEvals([]) }} style={{ background: 'var(--bg)', border: '1.5px solid var(--border)', borderRadius: 10, padding: '7px 14px', fontWeight: 700, fontSize: '0.82rem', color: 'var(--text2)', marginBottom: 16 }}>← Retour</button>
-          {myEvals.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text2)' }}>
-              <p style={{ fontWeight: 700 }}>Aucune évaluation trouvée</p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {['avant', 'pendant', 'apres'].map(m => {
-                const ev = myEvals.find(e => e.moment === m)
-                const mom = MOMENTS[m]
-                return (
-                  <div key={m}>
-                    <div style={{ background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, borderRadius: 14, padding: '14px 16px', cursor: ev ? 'pointer' : 'default' }}
-                      onClick={() => ev && navigate(`/evaluations-bafa/${ev.id}`)}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
-                        <span style={{ fontWeight: 700, fontSize: '0.9rem', color: ev ? mom.color : 'var(--text2)', flex: 1 }}>{mom.label}</span>
-                        {ev ? (
-                          <>
-                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>{avgScore(ev.scores)}/4</span>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setRadarOpen(radarOpen === ev.id ? null : ev.id) }}
-                              style={{ padding: '6px 10px', borderRadius: 8, background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, fontWeight: 700, fontSize: '0.72rem' }}
-                            >
-                              Radar
-                            </button>
-                          </>
-                        ) : (
-                          <button onClick={e => { e.stopPropagation(); navigate('/evaluations-bafa/nouvelle') }} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--orange)', color: 'white', border: 'none', fontWeight: 700, fontSize: '0.75rem' }}>+ Remplir</button>
-                        )}
-                      </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {['avant', 'pendant', 'apres'].map(m => {
+              const ev = myEvals.find(e => e.moment === m)
+              const mom = MOMENTS[m]
+              const rc = ev ? radarCompare(ev) : null
+              return (
+                <div key={m}>
+                  <div style={{ background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, borderRadius: 14, padding: '14px 16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
+                      <span style={{ fontWeight: 700, fontSize: '0.9rem', color: ev ? mom.color : 'var(--text2)', flex: 1 }}>{mom.label}</span>
+                      {ev ? (
+                        <>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>{avgScore(ev.scores)}/4</span>
+                          <button
+                            onClick={() => navigate(`/evaluations-bafa/${ev.id}`)}
+                            style={{ padding: '6px 10px', borderRadius: 8, background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, fontWeight: 700, fontSize: '0.72rem' }}
+                          >
+                            Voir
+                          </button>
+                          <button
+                            onClick={() => setRadarOpen(radarOpen === ev.id ? null : ev.id)}
+                            style={{ padding: '6px 10px', borderRadius: 8, background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, fontWeight: 700, fontSize: '0.72rem' }}
+                          >
+                            Radar
+                          </button>
+                        </>
+                      ) : (
+                        <button onClick={() => navigate('/evaluations-bafa/nouvelle')} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--orange)', color: 'white', border: 'none', fontWeight: 700, fontSize: '0.75rem' }}>+ Remplir</button>
+                      )}
                     </div>
-                    {ev && radarOpen === ev.id && (
-                      <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 14, padding: '12px 8px' }}>
-                        <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} />
-                      </div>
-                    )}
                   </div>
-                )
-              })}
-            </div>
-          )}
+                  {ev && radarOpen === ev.id && rc && (
+                    <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 14, padding: '12px 8px' }}>
+                      <EvalRadar axes={rc.axes} size={260} compare={rc.compare} seriesLabel={rc.seriesLabel} />
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
 
-      {/* Liste directeur */}
       {isAdmin && !loading && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {evals.length === 0 && (
@@ -174,45 +229,82 @@ export default function EvaluationsList() {
               <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => navigate('/evaluations-bafa/nouvelle')}>+ Nouvelle évaluation</button>
             </div>
           )}
-          {Object.entries(grouped).map(([stagiaire, evList]) => (
+          {Object.entries(grouped).map(([stagiaire, { prenom, nom, list: evList }]) => (
             <div key={stagiaire} className="card" style={{ overflow: 'hidden' }}>
               <div style={{ background: 'var(--bg)', padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--orange)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 700, fontSize: '0.85rem', flexShrink: 0 }}>
                   {stagiaire.charAt(0)}
                 </div>
-                <span style={{ fontWeight: 700, fontSize: '1rem' }}>{stagiaire}</span>
+                <span style={{ fontWeight: 700, fontSize: '1rem', flex: 1 }}>{stagiaire}</span>
               </div>
               <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {['avant', 'pendant', 'apres'].map(m => {
                   const ev = evList.find(e => e.moment === m)
                   const mom = MOMENTS[m]
+                  const hasAuto = ev && totalRemplis(ev.scores || {}) > 0
+                  const hasDir = ev && totalRemplis(ev.scores_directeur || {}) > 0
+                  const createKey = `${prenom}|${nom}|${m}`
                   return (
-                    <div key={m} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: ev ? mom.bg : 'var(--bg)', border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`, cursor: ev ? 'pointer' : 'default' }}
-                      onClick={() => ev && navigate(`/evaluations-bafa/${ev.id}`)}>
-                      <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
-                      <span style={{ fontWeight: 700, fontSize: '0.85rem', color: ev ? mom.color : 'var(--text2)', flex: 1 }}>{mom.label}</span>
-                      {ev ? (
-                        <>
-                          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: mom.color }}>{avgScore(ev.scores)}/4</span>
+                    <div key={m}>
+                      <div style={{
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        background: ev ? mom.bg : 'var(--bg)',
+                        border: `1.5px solid ${ev ? mom.color : 'var(--border)'}`,
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ width: 10, height: 10, borderRadius: '50%', background: ev ? mom.color : 'var(--border)', flexShrink: 0 }} />
+                          <span style={{ fontWeight: 700, fontSize: '0.85rem', color: ev ? mom.color : 'var(--text2)', flex: 1, minWidth: 70 }}>{mom.label}</span>
+
+                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: hasAuto ? '#FF6B35' : 'var(--text2)' }}>
+                            Auto {hasAuto ? `${avgScore(ev.scores)}` : '—'}
+                          </span>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: hasDir ? '#9B5DE5' : 'var(--text2)' }}>
+                            Dir. {hasDir ? `${avgScore(ev.scores_directeur)}` : '—'}
+                          </span>
+
+                          {ev && (
+                            <button
+                              onClick={() => navigate(`/evaluations-bafa/${ev.id}`)}
+                              style={{ background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, borderRadius: 8, padding: '4px 8px', fontWeight: 700, fontSize: '0.7rem' }}
+                            >
+                              Auto
+                            </button>
+                          )}
                           <button
-                            onClick={(e) => { e.stopPropagation(); setRadarOpen(radarOpen === ev.id ? null : ev.id) }}
-                            style={{ background: 'white', border: `1.5px solid ${mom.color}`, color: mom.color, borderRadius: 8, padding: '4px 8px', fontWeight: 700, fontSize: '0.7rem' }}
+                            onClick={() => ouvrirAvisDirecteur(prenom, nom, m, ev)}
+                            disabled={creating === createKey}
+                            style={{ background: '#9B5DE5', border: 'none', color: 'white', borderRadius: 8, padding: '4px 8px', fontWeight: 700, fontSize: '0.7rem', opacity: creating === createKey ? 0.6 : 1 }}
                           >
-                            Radar
+                            {hasDir ? 'Mon avis' : '+ Mon avis'}
                           </button>
-                          <button onClick={e => { e.stopPropagation(); deleteEval(ev.id) }} style={{ background: 'none', border: 'none', color: 'var(--text2)', opacity: 0.4, fontSize: '0.85rem' }}>🗑</button>
-                        </>
-                      ) : (
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>Non remplie</span>
+                          {(hasAuto || hasDir) && (
+                            <button
+                              onClick={() => setRadarOpen(radarOpen === `${ev.id}-cmp` ? null : `${ev.id}-cmp`)}
+                              style={{ background: 'white', border: '1.5px solid var(--border)', color: 'var(--text)', borderRadius: 8, padding: '4px 8px', fontWeight: 700, fontSize: '0.7rem' }}
+                            >
+                              Comparer
+                            </button>
+                          )}
+                          {ev && (
+                            <button onClick={() => deleteEval(ev.id)} style={{ background: 'none', border: 'none', color: 'var(--text2)', opacity: 0.4, fontSize: '0.85rem' }}>🗑</button>
+                          )}
+                          {!ev && (
+                            <span style={{ fontSize: '0.75rem', color: 'var(--text2)' }}>Pas encore d’auto</span>
+                          )}
+                        </div>
+                      </div>
+                      {ev && radarOpen === `${ev.id}-cmp` && (
+                        <div style={{ marginTop: 8, background: 'white', border: '1.5px solid var(--border)', borderRadius: 12, padding: '12px 8px' }}>
+                          {(() => {
+                            const rc = radarCompare(ev)
+                            return <EvalRadar axes={rc.axes} size={260} compare={rc.compare} seriesLabel={rc.seriesLabel} />
+                          })()}
+                        </div>
                       )}
                     </div>
                   )
                 })}
-                {evList.map((ev) => radarOpen === ev.id ? (
-                  <div key={`radar-${ev.id}`} style={{ background: 'white', border: '1.5px solid var(--border)', borderRadius: 12, padding: '12px 8px' }}>
-                    <EvalRadar axes={moyennesRadar(ev.scores || {})} size={260} />
-                  </div>
-                ) : null)}
               </div>
             </div>
           ))}
